@@ -68,6 +68,28 @@ mutation SetInventory(
 '''
 
 
+ACTIVATE_MUTATION = r'''
+mutation Activate(
+  $inventoryItemId: ID!,
+  $locationId: ID!,
+  $idempotencyKey: String!
+) {
+  inventoryActivate(
+    inventoryItemId: $inventoryItemId,
+    locationId: $locationId
+  ) @idempotent(key: $idempotencyKey) {
+    inventoryLevel {
+      id
+    }
+    userErrors {
+      field
+      message
+    }
+  }
+}
+'''
+
+
 _token_cache = {
     "access_token": None,
     "expires_at": 0,
@@ -252,3 +274,25 @@ class Shopify:
         return data[
             "inventorySetQuantities"
         ]
+
+    def activate(
+        self,
+        inventory_item_id,
+        location_id,
+    ):
+        data = self.gql(
+            ACTIVATE_MUTATION,
+            {
+                "inventoryItemId": inventory_item_id,
+                "locationId": location_id,
+                # Same item + location always gives the same key, so a
+                # retried run cannot create a second level.
+                "idempotencyKey": (
+                    "activate:"
+                    f"{inventory_item_id.rsplit('/', 1)[-1]}:"
+                    f"{location_id.rsplit('/', 1)[-1]}"
+                ),
+            },
+        )
+
+        return data["inventoryActivate"]

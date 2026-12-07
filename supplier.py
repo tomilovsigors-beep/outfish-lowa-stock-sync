@@ -84,57 +84,61 @@ def qty(value):
     return int(match.group(1))
 
 
+def header_size_columns(row):
+    """
+    Return [(column_index, size), ...] for a model header row.
+
+    The size grid starts in column C and runs until the first cell that is
+    not a size label such as "36 (3)". The supplier's total/formula column
+    after the grid is therefore never read, wherever it is. The grid has
+    grown before (a 35 column was added), so its width is not hard-coded.
+    """
+
+    columns = []
+
+    for column_index in range(2, len(row)):
+        cell = row[column_index]
+
+        if not isinstance(cell, str) or "(" not in cell:
+            break
+
+        size = norm_size(cell)
+
+        if not size:
+            break
+
+        columns.append((column_index, size))
+
+    return columns
+
+
 def is_model_header(row):
     """
     A real supplier model header contains the complete size grid.
 
-    This deliberately requires many size labels.
-
-    Important:
-    stock cells such as "1 (49)" must NOT be mistaken
-    for a model header.
+    Stock cells such as "1 (49)" must NOT be mistaken for a header, so a
+    long, ordered grid that covers the core adult range is required.
     """
 
     if len(row) < 3:
         return False
 
-    model_cell = row[1]
-
-    if not model_cell:
+    if not row[1]:
         return False
 
-    parsed_sizes = []
+    parsed_sizes = [
+        size for _, size in header_size_columns(row)
+    ]
 
-    # C:Y = supplier size columns.
-    # Z is the displayed total/formula column and is ignored.
-    for cell in row[2:25]:
-        if not isinstance(cell, str):
-            continue
-
-        # Genuine size headers look like:
-        # "36 (3)", "42.5 (8.5)", etc.
-        if "(" not in cell:
-            continue
-
-        size = norm_size(cell)
-
-        if size:
-            parsed_sizes.append(size)
-
-    # A supplier model header has a long ordered size grid.
-    # Requiring these characteristics prevents quantity cells
-    # like "1 (49)" from being treated as headers.
     if len(parsed_sizes) < 10:
         return False
 
-    if parsed_sizes[0] != "36":
+    if parsed_sizes[0] not in ("35", "36"):
         return False
 
-    if "42" not in parsed_sizes:
-        return False
-
-    if "47" not in parsed_sizes:
-        return False
+    for required in ("36", "42", "47"):
+        if required not in parsed_sizes:
+            return False
 
     return True
 
@@ -152,8 +156,8 @@ def clean_color_and_width(value):
 
     raw = str(value or "").strip()
 
-    # Lithuanian marker does not create another offer.
-    # It must be summed into the same model/color/width/size.
+    # The "*" Lithuanian marker is not part of the colour name; the
+    # warehouse is decided separately by is_lithuanian_row().
     clean = raw.replace("*", "").strip()
 
     wide = bool(
@@ -178,6 +182,43 @@ def clean_color_and_width(value):
     return color, width
 
 
+LT_FILL_COLORS = {
+    # Light green fill the supplier uses for Lithuanian-warehouse rows
+    # (legend row: "*Lietuvas noliktava/ Lithuanian stock").
+    "FFD9EAD3",
+    "FFB6D7A8",
+}
+
+
+def cell_fill_rgb(cell):
+    try:
+        fill = cell.fill
+        if not fill or not fill.fill_type:
+            return None
+        color = fill.fgColor
+        if color is not None and color.type == "rgb":
+            return str(color.rgb).upper()
+    except Exception:
+        return None
+    return None
+
+
+def is_lithuanian_row(color_cell):
+    """
+    Lithuanian-warehouse rows are marked by the supplier with a light-green
+    fill and usually a "*" after the colour. Some rows have only one of the
+    two markers (e.g. green fill without "*", or "*" on a differently filled
+    row), so either marker counts.
+    """
+
+    raw = str(getattr(color_cell, "value", "") or "")
+
+    if "*" in raw:
+        return True
+
+    return cell_fill_rgb(color_cell) in LT_FILL_COLORS
+
+
 def parse_xlsx_bytes(data: bytes):
     """
     Parse LOWA supplier XLSX.
@@ -186,7 +227,8 @@ def parse_xlsx_bytes(data: bytes):
     - use sheet LOWA only;
     - ignore supplier displayed totals completely;
     - use only per-size quantity cells;
-    - sum Latvia + Lithuania (*) rows;
+    - Latvia rows go to "stock", Lithuania rows (green fill or "*")
+      go to "stock_lt"; they are no longer summed;
     - keep Wide as a separate offer;
     - blank size cells mean zero;
     - strings such as "1 (49)" use leading quantity only.
@@ -205,15 +247,27 @@ def parse_xlsx_bytes(data: bytes):
 
     sheet = workbook["LOWA"]
 
-    rows = list(
-        sheet.iter_rows(
-            values_only=True
-        )
+    cell_rows = list(
+        sheet.iter_rows()
     )
 
-    stock = defaultdict(
-        lambda: defaultdict(int)
-    )
+    rows = [
+        tuple(
+            getattr(cell, "value", None)
+            for cell in row
+        )
+        for row in cell_rows
+    ]
+
+    # stock[warehouse][key][size]; warehouse is "lv" or "lt".
+    stock = {
+        "lv": defaultdict(
+            lambda: defaultdict(int)
+        ),
+        "lt": defaultdict(
+            lambda: defaultdict(int)
+        ),
+    }
 
     metadata = {}
 
@@ -228,12 +282,9 @@ def parse_xlsx_bytes(data: bytes):
 
         model = norm_model(row[1])
 
-        # Only C:Y.
-        # The total/formula column is intentionally excluded.
-        sizes = [
-            norm_size(cell)
-            for cell in row[2:25]
-        ]
+        # Only the size grid; the total/formula column is excluded.
+        size_columns = header_size_columns(row)
+        last_column = size_columns[-1][0] + 1
 
         row_index += 1
 
@@ -247,7 +298,7 @@ def parse_xlsx_bytes(data: bytes):
             # Fully blank separator row ends current model block.
             if not any(
                 value not in (None, "")
-                for value in current[:25]
+                for value in current[:last_column]
             ):
                 break
 
@@ -272,6 +323,14 @@ def parse_xlsx_bytes(data: bytes):
                 )
             )
 
+            warehouse = (
+                "lt"
+                if is_lithuanian_row(
+                    cell_rows[row_index][1]
+                )
+                else "lv"
+            )
+
             if not color:
                 row_index += 1
                 continue
@@ -284,17 +343,11 @@ def parse_xlsx_bytes(data: bytes):
 
             # Read only size cells.
             # Never read the total/formula cell.
-            for column_index, size in enumerate(
-                sizes,
-                start=2,
-            ):
-                if size is None:
-                    continue
-
+            for column_index, size in size_columns:
                 if column_index >= len(current):
                     continue
 
-                stock[key][size] += qty(
+                stock[warehouse][key][size] += qty(
                     current[column_index]
                 )
 
@@ -309,10 +362,8 @@ def parse_xlsx_bytes(data: bytes):
         # Do not manually advance here.
         # Outer loop will handle next header or separator.
 
-    result = []
-
-    for key, quantities in stock.items():
-        ordered_stock = dict(
+    def ordered(quantities):
+        return dict(
             sorted(
                 quantities.items(),
                 key=lambda item: float(
@@ -321,10 +372,25 @@ def parse_xlsx_bytes(data: bytes):
             )
         )
 
+    result = []
+
+    for key in metadata:
+        lv = stock["lv"].get(key, {})
+        lt = stock["lt"].get(key, {})
+
+        # Every size known for this offer appears in both maps, so a size
+        # that disappeared from one warehouse is written back as 0.
+        sizes = set(lv) | set(lt)
+
         result.append(
             {
                 **metadata[key],
-                "stock": ordered_stock,
+                "stock": ordered(
+                    {size: lv.get(size, 0) for size in sizes}
+                ),
+                "stock_lt": ordered(
+                    {size: lt.get(size, 0) for size in sizes}
+                ),
             }
         )
 
