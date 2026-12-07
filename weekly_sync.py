@@ -152,6 +152,12 @@ def main():
         )
     )
 
+    if not rows:
+        fail(
+            "Dry-run returned no rows: the supplier file was not "
+            "parsed (layout change?). Nothing was written."
+        )
+
     unexpected_rows = []
 
     for row in rows:

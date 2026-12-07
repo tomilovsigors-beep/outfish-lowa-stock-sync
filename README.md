@@ -4,14 +4,16 @@ Separate LOWA supplier → Shopify inventory reconciliation service. It intentio
 
 ## Safety model
 
-- Writes only to `Cēcu 18, (Lowa)` (`gid://shopify/Location/107817075026`).
+- Writes only to `Cēsu 20, (Lowa)` (`gid://shopify/Location/107817075026`, Latvian supplier stock) and `Lowa Lietuva` (`gid://shopify/Location/130436727122`, Lithuanian supplier stock).
 - Never writes Fjord or Veikals.
 - Supplier quantities are interpreted as physical stock and compared with Shopify **on_hand**.
-- `*` Lithuanian rows are summed with the matching Latvia model/color/width/size.
+- Lithuanian rows (light-green fill and/or `*` after the colour) go to `Lowa Lietuva`; Latvian rows go to `Cēsu 20, (Lowa)`. They are no longer summed.
+- Inventory levels at `Lowa Lietuva` are created during `/sync`, only for items in the locked map.
+- The size grid width is read from the header row (the supplier added a 35 column); a dry-run with zero rows makes the weekly job fail instead of reporting success.
 - `W` is a separate width.
 - Supplier total/formula cells are ignored completely; only per-size cells are used.
 - Missing Shopify variants are logged and skipped; nothing is auto-created.
-- Missing LOWA inventory levels are logged and skipped; nothing is auto-activated.
+- Missing inventory levels at `Cēsu 20, (Lowa)` are logged and skipped; nothing is auto-activated there.
 - Explicit skip rules are in `config/skip_rules.json`.
 - Live writes use `inventorySetQuantities(name: "on_hand")` with `changeFromQuantity` CAS protection.
 - Live sync is disabled by default and additionally requires a secret header and a reviewed immutable inventory-item map.
@@ -29,6 +31,7 @@ Separate LOWA supplier → Shopify inventory reconciliation service. It intentio
 - `SHOPIFY_STORE_DOMAIN=153ac6-2.myshopify.com`
 - `SHOPIFY_API_VERSION=2026-07`
 - `LOWA_LOCATION_ID=gid://shopify/Location/107817075026`
+- `LOWA_LT_LOCATION_ID=gid://shopify/Location/130436727122`
 - `VEIKALS_LOCATION_ID=gid://shopify/Location/84891861330`
 - `FJORD_LOCATION_ID=gid://shopify/Location/107805770066`
 - `ALLOW_LIVE_SYNC=false` initially.

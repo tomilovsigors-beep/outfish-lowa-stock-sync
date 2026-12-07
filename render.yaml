@@ -12,6 +12,8 @@ services:
         value: 2026-07
       - key: LOWA_LOCATION_ID
         value: gid://shopify/Location/107817075026
+      - key: LOWA_LT_LOCATION_ID
+        value: gid://shopify/Location/130436727122
       - key: VEIKALS_LOCATION_ID
         value: gid://shopify/Location/84891861330
       - key: FJORD_LOCATION_ID

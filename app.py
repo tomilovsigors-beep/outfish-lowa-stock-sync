@@ -203,6 +203,39 @@ def sync():
     client = shop()
     all_results = []
 
+    # New Lithuanian-location inventory levels (reviewed/locked items only).
+    for entry in batch:
+        if not entry.get("needsActivation"):
+            continue
+
+        activated = client.activate(
+            entry["inventoryItemId"],
+            entry["locationId"],
+        )
+
+        if activated.get("userErrors"):
+            return jsonify(
+                {
+                    "error": (
+                        "shopify rejected "
+                        "inventory activation"
+                    ),
+                    "details": activated[
+                        "userErrors"
+                    ],
+                    "item": entry,
+                }
+            ), 409
+
+    batch = [
+        {
+            key: value
+            for key, value in entry.items()
+            if key != "needsActivation"
+        }
+        for entry in batch
+    ]
+
     for i in range(
         0,
         len(batch),

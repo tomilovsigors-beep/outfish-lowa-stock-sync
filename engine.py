@@ -5,6 +5,7 @@ from supplier import norm_size
 ROOT=Path(__file__).resolve().parent
 LOWA=os.getenv("LOWA_LOCATION_ID","gid://shopify/Location/107817075026")
 VEIKALS=os.getenv("VEIKALS_LOCATION_ID","gid://shopify/Location/84891861330")
+LOWA_LT=os.getenv("LOWA_LT_LOCATION_ID","gid://shopify/Location/130436727122")
 
 
 def load_json(name):
@@ -42,25 +43,32 @@ def make_dry_run(supplier_rows, shopify):
             results.append({**row,"action":"unmapped_product","reason":key}); continue
         p=shopify.product_inventory(pid)
         variants={variant_size(v):v for v in p["variants"]["nodes"] if variant_size(v)}
-        for size,target in row["stock"].items():
-            v=variants.get(size)
-            if not v:
-                if target != 0:
-                    results.append({"model":model,"color":color,"width":width,"size":size,"target":target,"action":"skip_missing_variant","productId":pid})
-                continue
-            levels=v["inventoryItem"]["inventoryLevels"]["nodes"]
-            byloc={x["location"]["id"]:x for x in levels}
-            lowa=byloc.get(LOWA); store=byloc.get(VEIKALS)
-            store_on=qmap(store).get("on_hand",0) if store else 0
-            if lowa is None:
-                if target>0 and store_on<=0:
-                    results.append({"model":model,"color":color,"width":width,"size":size,"target":target,"action":"skip_lowa_inactive","productId":pid,"variantId":v["id"],"inventoryItemId":v["inventoryItem"]["id"],"storeOnHand":store_on})
-                continue
-            qm=qmap(lowa); current=qm.get("on_hand",0); committed=qm.get("committed",0); available=qm.get("available",0)
-            action="no_change"
-            # Store priority: do not create/activate LOWA solely because store has stock. Existing LOWA levels may still be reconciled.
-            if current != target: action="update"
-            results.append({"model":model,"color":color,"width":width,"size":size,"target":target,"action":action,"productId":pid,"variantId":v["id"],"inventoryItemId":v["inventoryItem"]["id"],"lowaOnHand":current,"lowaAvailable":available,"committed":committed,"storeOnHand":store_on})
+        for warehouse, location_id, stock_key in (("lv", LOWA, "stock"), ("lt", LOWA_LT, "stock_lt")):
+            for size,target in row.get(stock_key, {}).items():
+                v=variants.get(size)
+                if not v:
+                    if target != 0:
+                        results.append({"model":model,"color":color,"width":width,"size":size,"warehouse":warehouse,"target":target,"action":"skip_missing_variant","productId":pid})
+                    continue
+                levels=v["inventoryItem"]["inventoryLevels"]["nodes"]
+                byloc={x["location"]["id"]:x for x in levels}
+                level=byloc.get(location_id); store=byloc.get(VEIKALS)
+                store_on=qmap(store).get("on_hand",0) if store else 0
+                base={"model":model,"color":color,"width":width,"size":size,"warehouse":warehouse,"locationId":location_id,"target":target,"productId":pid,"variantId":v["id"],"inventoryItemId":v["inventoryItem"]["id"],"storeOnHand":store_on}
+                if level is None:
+                    if target<=0:
+                        continue
+                    if warehouse=="lt":
+                        # The Lithuanian location is new: its inventory level is created
+                        # during /sync, but only for reviewed (locked) inventory items.
+                        results.append({**base,"action":"update","needsActivation":True,"lowaOnHand":0,"lowaAvailable":0,"committed":0})
+                    elif store_on<=0:
+                        results.append({**base,"action":"skip_lowa_inactive"})
+                    continue
+                qm=qmap(level); current=qm.get("on_hand",0); committed=qm.get("committed",0); available=qm.get("available",0)
+                # Store priority: do not create/activate LOWA solely because store has stock. Existing LOWA levels may still be reconciled.
+                action="update" if current != target else "no_change"
+                results.append({**base,"action":action,"needsActivation":False,"lowaOnHand":current,"lowaAvailable":available,"committed":committed})
     return results
 
 def build_sync_batch(dry_rows):
@@ -72,5 +80,5 @@ def build_sync_batch(dry_rows):
         locked_item=locked.get(lock_key)
         if not locked_item or locked_item.get("inventoryItemId")!=r.get("inventoryItemId"):
             rejected.append({**r,"action":"blocked_unlocked_mapping"}); continue
-        batch.append({"inventoryItemId":r["inventoryItemId"],"locationId":LOWA,"quantity":int(r["target"]),"changeFromQuantity":int(r["lowaOnHand"])})
+        batch.append({"inventoryItemId":r["inventoryItemId"],"locationId":r.get("locationId",LOWA),"quantity":int(r["target"]),"changeFromQuantity":int(r["lowaOnHand"]),"needsActivation":bool(r.get("needsActivation"))})
     return batch,rejected
