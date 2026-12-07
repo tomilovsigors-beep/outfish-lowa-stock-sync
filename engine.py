@@ -11,6 +11,16 @@ LOWA_LT=os.getenv("LOWA_LT_LOCATION_ID","gid://shopify/Location/130436727122")
 def load_json(name):
     with open(ROOT/"config"/name, encoding="utf-8") as f: return json.load(f)
 
+def load_locked_map():
+    """Base locked map plus optional additions in locked_inventory_map_extra.json."""
+    locked=load_json("locked_inventory_map.json")
+    if (ROOT/"config"/"locked_inventory_map_extra.json").exists():
+        for k,v in load_json("locked_inventory_map_extra.json").items():
+            if k in locked and locked[k]!=v:
+                raise ValueError(f"conflicting locked entry: {k}")
+            locked[k]=v
+    return locked
+
 def is_skip(model,color,width,rules):
     for r in rules:
         if (r["model"] in ("*",model) and r["color"] in ("*",color) and r["width"] in ("*",width)):
@@ -72,7 +82,7 @@ def make_dry_run(supplier_rows, shopify):
     return results
 
 def build_sync_batch(dry_rows):
-    locked=load_json("locked_inventory_map.json")
+    locked=load_locked_map()
     batch=[]; rejected=[]
     for r in dry_rows:
         if r.get("action")!="update": continue
