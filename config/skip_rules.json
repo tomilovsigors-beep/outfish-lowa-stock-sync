@@ -2,5 +2,6 @@
   {"model":"INNOX PRO LO TF","color":"*","width":"*","reason":"excluded model"},
   {"model":"ZEPHYR MK2 GTX MID TF","color":"dark brown","width":"wide","reason":"explicit user rule"},
   {"model":"FORTUX","color":"black","width":"standard","reason":"explicit user rule"},
-  {"model":"FORTUX","color":"ranger green","width":"standard","reason":"unresolved mapping; source currently zero"}
+  {"model":"FORTUX","color":"ranger green","width":"standard","reason":"unresolved mapping; source currently zero"},
+  {"model": "Z-8N MK2 GTX PR", "color": "dark brown", "width": "standard", "reason": "not ranged in Outfish; reviewed candidate 2026-12-29 (311710-0493 / 321710-0493)"}
 ]
